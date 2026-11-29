@@ -1,0 +1,168 @@
+name: Publish hub jar
+
+# Copies the hub jar of a release, byte for byte, to the project's Maven repository at
+# https://repo.primelogiclab.io/releases as io.primelogiclab.tools:svcmon-hub:<version>.
+#
+# It runs when a person publishes the draft release that release.yml made, not on the tag: a draft is not public
+# yet, and the Maven repository never lets a version be replaced (it answers 409), so a copy made at tag time would
+# pin a draft that RELEASING.md's "fix and tag again" then replaces on GitHub. It uploads the file the release holds
+# rather than building it again, after checking it against the release's SHA256SUMS and its build provenance
+# attestation, so both hold for the Maven copy too. Pre-releases (a version with a '-') are not copied.
+#
+# Started by hand from the Actions tab it does the same for a release that is already published, for example one
+# published before this workflow existed. A version that is already there with the same file is left alone.
+#
+# Needs the repository secrets REPO_TOKEN_NAME and REPO_TOKEN_SECRET: a Reposilite token that may write only under
+# /releases/io/primelogiclab/tools/svcmon-hub/.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of a published release, for example v0.3.0.
+        required: true
+
+permissions:
+  contents: read
+  attestations: read
+
+concurrency:
+  group: publish-maven-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  GROUP_ID: io.primelogiclab.tools    # beside signing-keys-tool; hub/pom.xml has the same
+  ARTIFACT_ID: svcmon-hub
+  REPO_ID: primelogiclab-releases
+  REPO_URL: https://repo.primelogiclab.io/releases
+
+jobs:
+  publish:
+    name: hub jar to repo.primelogiclab.io
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Which release
+        id: v
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          version=${TAG#v}
+          if [ "$TAG" = "$version" ] || ! echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$TAG' is not the tag of a release such as v0.3.0 (pre-releases are not copied)"
+            exit 1
+          fi
+          {
+            echo "tag=$TAG"
+            echo "version=$version"
+            echo "jar=$ARTIFACT_ID-$version.jar"
+            echo "url=$REPO_URL/${GROUP_ID//.//}/$ARTIFACT_ID/$version/$ARTIFACT_ID-$version.jar"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: The repository has its token
+        env:
+          REPO_TOKEN_NAME: ${{ secrets.REPO_TOKEN_NAME }}
+          REPO_TOKEN_SECRET: ${{ secrets.REPO_TOKEN_SECRET }}
+        run: |
+          if [ -z "$REPO_TOKEN_NAME" ] || [ -z "$REPO_TOKEN_SECRET" ]; then
+            echo "::error::The secrets REPO_TOKEN_NAME and REPO_TOKEN_SECRET are not set (RELEASING.md). The GitHub release is not affected."
+            exit 1
+          fi
+
+      - name: Download the jar and SHA256SUMS from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+          JAR: ${{ steps.v.outputs.jar }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir files --pattern "$JAR" --pattern SHA256SUMS
+          cd files
+          want=$(awk -v f="$JAR" '{ n = $2; sub(/^\*/, "", n) } n == f { print $1 }' SHA256SUMS)   # "*name" is binary mode
+          got=$(sha256sum "$JAR" | cut -d' ' -f1)
+          if [ -z "$want" ] || [ "$want" != "$got" ]; then
+            echo "::error::$JAR does not match the release's SHA256SUMS (listed: '${want:-none}', file: $got)"
+            exit 1
+          fi
+          echo "sha256 $got  $JAR"
+
+      - name: The release workflow built it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JAR: ${{ steps.v.outputs.jar }}
+        run: gh attestation verify "files/$JAR" --repo "$GITHUB_REPOSITORY"
+
+      - name: Is this version already in the Maven repository?
+        id: there
+        env:
+          JAR: ${{ steps.v.outputs.jar }}
+          URL: ${{ steps.v.outputs.url }}
+        run: |
+          code=$(curl -sS -o existing.jar -w '%{http_code}' "$URL")
+          case "$code" in
+            404)
+              echo "Not there yet: $URL"
+              echo "skip=false" >> "$GITHUB_OUTPUT" ;;
+            200)
+              if [ "$(sha256sum existing.jar | cut -d' ' -f1)" = "$(sha256sum "files/$JAR" | cut -d' ' -f1)" ]; then
+                echo "::notice::$URL is already there with the same file; nothing to do."
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "::error::$URL is already there with a different file, and a published version cannot be replaced. Release a new version instead."
+                exit 1
+              fi ;;
+            *)
+              echo "::error::The Maven repository answered $code for $URL"
+              exit 1 ;;
+          esac
+
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        if: steps.there.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Upload it
+        if: steps.there.outputs.skip != 'true'
+        env:
+          REPO_TOKEN_NAME: ${{ secrets.REPO_TOKEN_NAME }}
+          REPO_TOKEN_SECRET: ${{ secrets.REPO_TOKEN_SECRET }}
+          VERSION: ${{ steps.v.outputs.version }}
+          JAR: ${{ steps.v.outputs.jar }}
+        run: |
+          # Maven reads the token from the environment, so it is never written to a file or a command line.
+          cat > "$RUNNER_TEMP/settings.xml" <<'EOF'
+          <settings>
+            <servers>
+              <server>
+                <id>primelogiclab-releases</id>
+                <username>${env.REPO_TOKEN_NAME}</username>
+                <password>${env.REPO_TOKEN_SECRET}</password>
+              </server>
+            </servers>
+          </settings>
+          EOF
+          # A generated pom (no dependencies): the jar is a self-contained application, and the real pom's Spring
+          # Boot parent would mean nothing to anyone who downloads it.
+          mvn -B -ntp -s "$RUNNER_TEMP/settings.xml" \
+            org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file \
+            -Dfile="files/$JAR" -DgroupId="$GROUP_ID" -DartifactId="$ARTIFACT_ID" -Dversion="$VERSION" \
+            -Dpackaging=jar -DgeneratePom=true -DrepositoryId="$REPO_ID" -Durl="$REPO_URL" \
+            -Daether.checksums.algorithms=SHA-512,SHA-256,SHA-1,MD5
+
+      - name: Anyone can download the same file
+        env:
+          JAR: ${{ steps.v.outputs.jar }}
+          URL: ${{ steps.v.outputs.url }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          curl -fsS -o check.jar "$URL"
+          [ "$(sha256sum check.jar | cut -d' ' -f1)" = "$(sha256sum "files/$JAR" | cut -d' ' -f1)" ]
+          {
+            echo "### $GROUP_ID:$ARTIFACT_ID:$VERSION"
+            echo
+            echo "$URL"
+            echo
+            echo "The same file as the release's \`$JAR\` (SHA-256 $(sha256sum check.jar | cut -d' ' -f1))."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -87,6 +87,8 @@ GitHub adds two "Source code" archives to every release; they are not needed to 
 | `service-monitor-ui-@VERSION@-dist.zip` | The dashboard alone, for hosting it on another web server. The hub jar already has it inside. |
 | `SHA256SUMS` | SHA-256 of every file above. |
 
+The hub jar is also in the project's Maven repository once this release is published, as `io.primelogiclab.tools:svcmon-hub:@VERSION@`: <https://repo.primelogiclab.io/releases/io/primelogiclab/tools/svcmon-hub/@VERSION@/>. It is the same file, so `SHA256SUMS` and the attestation check it too.
+
 ## Check a download
 
 ```bash
