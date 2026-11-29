@@ -21,7 +21,7 @@ Pictures are from a demo hub with made-up servers. More of them, with the story 
 
 ## Quick start
 
-You need Java 21 or newer for the hub. The files come from the [latest release](https://github.com/primelogiclabio/service-monitor/releases/latest), whose page has the install and upgrade steps (the Windows zip and Linux tarball install the hub as a service), or build them as shown under *Build from source*. The hub jar of each release is also in the project's Maven repository as `io.primelogiclab:svcmon-hub`, at <https://repo.primelogiclab.io/releases/io/primelogiclab/svcmon-hub/> (the same file, so `SHA256SUMS` and the attestation hold for it). To upgrade, see [Upgrading](docs/service-monitor-reference.md#upgrading).
+You need Java 21 or newer for the hub. The files come from the [latest release](https://github.com/primelogiclabio/service-monitor/releases/latest), whose page has the install and upgrade steps (the Windows zip and Linux tarball install the hub as a service), or build them as shown under *Build from source*. The hub jar of each release is also in the project's Maven repository as `io.primelogiclab.tools:svcmon-hub`, at <https://repo.primelogiclab.io/releases/io/primelogiclab/tools/svcmon-hub/> (the same file, so `SHA256SUMS` and the attestation hold for it). To upgrade, see [Upgrading](docs/service-monitor-reference.md#upgrading).
 
 **1. Start the hub.** Open <http://localhost:8080> from the same network and sign in as `admin` with the password `admin`; the hub then asks you to choose a new password before anything else. The first start also prints an admin token once, for the CLI.
 

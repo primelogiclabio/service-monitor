@@ -1,7 +1,7 @@
 name: Publish hub jar
 
 # Copies the hub jar of a release, byte for byte, to the project's Maven repository at
-# https://repo.primelogiclab.io/releases as io.primelogiclab:svcmon-hub:<version>.
+# https://repo.primelogiclab.io/releases as io.primelogiclab.tools:svcmon-hub:<version>.
 #
 # It runs when a person publishes the draft release that release.yml made, not on the tag: a draft is not public
 # yet, and the Maven repository never lets a version be replaced (it answers 409), so a copy made at tag time would
@@ -13,7 +13,7 @@ name: Publish hub jar
 # published before this workflow existed. A version that is already there with the same file is left alone.
 #
 # Needs the repository secrets REPO_TOKEN_NAME and REPO_TOKEN_SECRET: a Reposilite token that may write only under
-# /releases/io/primelogiclab/svcmon-hub/.
+# /releases/io/primelogiclab/tools/svcmon-hub/.
 on:
   release:
     types: [published]
@@ -32,7 +32,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GROUP_ID: io.primelogiclab
+  GROUP_ID: io.primelogiclab.tools    # beside signing-keys-tool; hub/pom.xml has the same
   ARTIFACT_ID: svcmon-hub
   REPO_ID: primelogiclab-releases
   REPO_URL: https://repo.primelogiclab.io/releases
