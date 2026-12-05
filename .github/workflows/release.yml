@@ -8,7 +8,7 @@ name: Release
 # artifact instead, creating no release, so a release can be rehearsed with any version number.
 #
 # Files: the hub jar (dashboard inside), a Windows service zip, a Linux service tarball, the agent and CLI for seven
-# platforms, the dashboard alone, and SHA256SUMS. There is no code-signing certificate; each file of a real release
+# platforms (an .exe for Windows, a tarball for the rest), the dashboard alone, and SHA256SUMS. There is no code-signing certificate; each file of a real release
 # gets a build provenance attestation instead (a rehearsal makes none, since those records are public).
 on:
   push:
@@ -248,22 +248,44 @@ jobs:
         env:
           CGO_ENABLED: '0'
           VERSION: ${{ needs.version.outputs.version }}
+        # Windows gets the .exe itself, which needs nothing to run. Every other system gets a tarball, the usual way
+        # to ship a Go program: tar keeps the execute bit, so the program unpacks already named svcmon and ready to
+        # run, with the licence files beside it. One folder inside, named like the tarball, as in the hub's.
         run: |
-          mkdir -p ../out
+          mkdir -p ../out ../stage
           for target in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 freebsd/amd64; do
             os=${target%/*}
             arch=${target#*/}
-            ext=""
-            [ "$os" = windows ] && ext=".exe"
+            name="svcmon-agent-$VERSION-$os-$arch"
+            if [ "$os" = windows ]; then
+              program="../out/$name.exe"
+            else
+              mkdir -p "../stage/$name"
+              program="../stage/$name/svcmon"
+            fi
             GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X svcmon/internal/cli.Version=$VERSION" \
-              -o "../out/svcmon-agent-$VERSION-$os-$arch$ext" ./cmd/svcmon
+              -o "$program" ./cmd/svcmon
+            if [ "$os" != windows ]; then
+              chmod 755 "$program"
+              cp ../LICENSE ../NOTICE "../stage/$name/"
+              tar --sort=name --owner=0 --group=0 --numeric-owner -czf "../out/$name.tar.gz" -C ../stage "$name"
+            fi
             echo "built $os/$arch"
           done
-      - name: The Linux build reports the version
+      - name: The Linux tarball unpacks to a program that reports the version
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          out=$("../out/svcmon-agent-$VERSION-linux-amd64" version)
+          name="svcmon-agent-$VERSION-linux-amd64"
+          listing=$(tar -tzf "../out/$name.tar.gz" | sort | tr '\n' ' ')
+          if [ "$listing" != "$name/ $name/LICENSE $name/NOTICE $name/svcmon " ]; then
+            echo "::error::$name.tar.gz holds: $listing"
+            exit 1
+          fi
+          mkdir -p ../check
+          tar -xzf "../out/$name.tar.gz" -C ../check
+          test -x "../check/$name/svcmon"
+          out=$("../check/$name/svcmon" version)
           echo "$out"
           [ "$out" = "svcmon $VERSION (linux/amd64)" ]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

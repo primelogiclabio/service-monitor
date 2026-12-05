@@ -1,6 +1,6 @@
 ## Service Monitor @VERSION@
 
-The hub is one jar; the agent is one file. There is no code-signing certificate, so Windows and macOS may warn about an unknown publisher. Check a download against `SHA256SUMS`, and to see that this project's release workflow built it, run `gh attestation verify <file> --repo primelogiclabio/service-monitor`.
+The hub is one jar; the agent is one program. There is no code-signing certificate, so Windows and macOS may warn about an unknown publisher. Check a download against `SHA256SUMS`, and to see that this project's release workflow built it, run `gh attestation verify <file> --repo primelogiclabio/service-monitor`.
 
 ## Install
 
@@ -22,7 +22,7 @@ sudo ./install.sh         # --java, --port
 
 The installer registers a service that starts at boot, waits until the hub answers, and prints an **admin token once**, for the command line: keep it. Open <http://localhost:8080> (the port you chose) from the same network and sign in as `admin` with the password `admin`; the hub then asks you to choose a new password before anything else. That first password works only from the internal network. Settings are in `application.yml`; restart the service after changing it. Just trying it? `java -jar svcmon-hub-@VERSION@.jar` runs the hub without a service, and `... init` writes an `application.yml` with every setting commented out.
 
-**2. An agent on each server.** In the dashboard open *Add server* to get an enrollment token. Download the agent for the server's platform, check it, rename it to `svcmon` (`svcmon.exe` on Windows), put it where it will stay (the service runs it from there), run `chmod +x` on Linux and macOS, then as Administrator or root:
+**2. An agent on each server.** In the dashboard open *Add server* to get an enrollment token. Download the agent for the server's platform and check it. On Linux, macOS and FreeBSD unpack it (`tar -xzf svcmon-agent-@VERSION@-<os>-<cpu>.tar.gz`): its folder holds the program `svcmon`, ready to run. On Windows rename the `.exe` to `svcmon.exe`. Put the program where it will stay (the service runs it from there), then as Administrator or root:
 
 ```bash
 svcmon agent install --hub http://your-hub:8080 --token svm_e_...
@@ -56,7 +56,7 @@ An upgrade keeps the hub's database, settings and tokens, and each agent's `agen
 
 **A hub that people reach from outside the internal network** refuses them until `svcmon.access.allow-outside: true` is set in `application.yml`, and then lets them sign in over HTTPS only. The proxy in front of it must send `X-Forwarded-For` and `X-Forwarded-Proto`. The command line's API tokens work from inside only. Agents are not affected.
 
-**An agent.** Do not run `agent install` again. Stop the service, replace the program file with the new one (renamed to `svcmon`), start it:
+**An agent.** Do not run `agent install` again. Stop the service, replace the program file with the new `svcmon` (on Windows the new `.exe`, renamed to `svcmon.exe`), start it:
 
 ```powershell
 # Windows, elevated PowerShell
@@ -67,8 +67,9 @@ Start-Service svcmon-agent
 
 ```bash
 # Linux, as root
+tar -xzf svcmon-agent-@VERSION@-linux-amd64.tar.gz
 systemctl stop svcmon-agent
-cp svcmon-agent-@VERSION@-linux-amd64 /path/to/the/installed/svcmon
+cp svcmon-agent-@VERSION@-linux-amd64/svcmon /path/to/the/installed/svcmon
 systemctl start svcmon-agent
 ```
 
@@ -83,7 +84,8 @@ GitHub adds two "Source code" archives to every release; they are not needed to 
 | `svcmon-hub-@VERSION@.jar` | The hub, with the dashboard inside. Needs Java 21 or newer: `java -jar svcmon-hub-@VERSION@.jar`. |
 | `svcmon-hub-@VERSION@-windows-x64.zip` | The same jar with the Windows service wrapper (WinSW) and the installer. |
 | `svcmon-hub-@VERSION@-linux.tar.gz` | The same jar with the systemd installer. |
-| `svcmon-agent-@VERSION@-<os>-<cpu>` | The agent and command line, one self-contained file per platform: `windows-amd64.exe`, `windows-arm64.exe`, `linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`, `freebsd-amd64`. |
+| `svcmon-agent-@VERSION@-<os>-<cpu>.tar.gz` | The agent and command line for `linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64` and `freebsd-amd64`: a folder holding the program `svcmon`, one self-contained file ready to run, with `LICENSE` and `NOTICE`. |
+| `svcmon-agent-@VERSION@-windows-<cpu>.exe` | The same for `windows-amd64` and `windows-arm64`: the program itself, to rename `svcmon.exe`. |
 | `service-monitor-ui-@VERSION@-dist.zip` | The dashboard alone, for hosting it on another web server. The hub jar already has it inside. |
 | `SHA256SUMS` | SHA-256 of every file above. |
 
