@@ -384,7 +384,7 @@ An upgrade keeps everything that identifies the installation: the hub's database
 
 **The dashboard.** It is inside the hub jar, so upgrading the hub upgrades it. If your `application.yml` still has a `ui-dir:` line, the hub serves that older folder instead: remove the line and restart the service. A dashboard hosted elsewhere, or served from a folder on purpose, is upgraded by replacing `index.html` and the `assets/` folder in the folder the hub serves (`svcmon.ui-dir`) with the new build's, keeping your `config.json`. No restart is needed: `index.html` is never cached and the other files carry a hash in their names, so a normal reload shows the new one.
 
-**The agent.** The service runs the program file where `svcmon agent install` put it, so an upgrade replaces that file while the service is stopped. Do not run `agent install` again: on Windows it says the service is already installed. A stop of a few seconds is far below the 90 seconds (`svcmon.agent-stale-seconds`) before the hub shows a server offline.
+**The agent.** The service runs the program file where `svcmon agent install` put it, so an upgrade replaces that file while the service is stopped. Do not run `agent install` again: on Windows it says the service is already installed. A stop of a few seconds is far below the 90 seconds (`svcmon.agent-stale-seconds`) before the hub shows a server offline. The release has the Windows program as an `.exe` and the others as a tarball, `svcmon-agent-<version>-<os>-<cpu>.tar.gz`, whose folder of the same name holds `svcmon` ready to run; releases up to 0.3.0 had the bare program for every system, so for those copy the downloaded file itself.
 
 ```powershell
 # Windows, elevated PowerShell (run on the Windows machine used for the first install)
@@ -395,19 +395,21 @@ Start-Service svcmon-agent
 
 ```bash
 # Linux, as root: same idea with systemd (run for real: an Ubuntu 26.04 server's agent, 0.2.3 to 0.3.0)
+tar -xzf svcmon-agent-<version>-linux-amd64.tar.gz
 systemctl stop svcmon-agent
-cp svcmon-agent-<version>-linux-amd64 /path/to/the/installed/svcmon
+cp svcmon-agent-<version>-linux-amd64/svcmon /path/to/the/installed/svcmon
 systemctl start svcmon-agent
 
 # macOS (not tried on a real system), as root
+tar -xzf svcmon-agent-<version>-darwin-arm64.tar.gz
 launchctl unload /Library/LaunchDaemons/io.primelogiclab.svcmon.agent.plist
-cp svcmon-agent-<version>-darwin-arm64 /path/to/the/installed/svcmon
+cp svcmon-agent-<version>-darwin-arm64/svcmon /path/to/the/installed/svcmon
 launchctl load -w /Library/LaunchDaemons/io.primelogiclab.svcmon.agent.plist
 ```
 
 The service is shown as "Service Monitor agent" (the hub's is "Service Monitor hub"). An agent installed by an earlier build is listed as "svcmon monitoring agent" and keeps that name through an upgrade; on Windows rename it from an elevated prompt with `sc.exe config svcmon-agent DisplayName= "Service Monitor agent"`.
 
-The Windows steps have been run for real (hub and agent upgraded in place on the development machine), and so have the Linux agent's (an agent installed with `svcmon agent install` on an Ubuntu 26.04 server, upgraded from 0.2.3 to 0.3.0 with the hub already on 0.3.0; it reported again within seconds); the macOS commands follow from how the installer registers the service.
+The Windows steps have been run for real (hub and agent upgraded in place on the development machine), and so have the Linux agent's (an agent installed with `svcmon agent install` on an Ubuntu 26.04 server, upgraded from 0.2.3 to 0.3.0 with the hub already on 0.3.0, from the bare program file; it reported again within seconds); the macOS commands follow from how the installer registers the service.
 
 ## Alerts
 
