@@ -200,7 +200,7 @@ A "service" is a program the operating system starts at boot and restarts if it 
 
 | Name | What it is | How it is used here |
 |---|---|---|
-| GitHub and GitHub Actions | The code host and its automatic build service | CI runs the hub tests on Ubuntu and Windows, the agent tests on Ubuntu, Windows and macOS, a formatting check, a cross-compile of every platform and an installer dry run; a `v*` tag builds every release file and a draft GitHub release, and publishing it copies the hub jar to the project's Maven repository (`RELEASING.md`) |
+| GitHub and GitHub Actions | The code host and its automatic build service | CI runs the hub tests on Ubuntu and Windows, the agent tests on Ubuntu, Windows and macOS, a formatting check, a cross-compile of every platform and an installer dry run; a `v*` tag builds every release file and a draft GitHub release (`RELEASING.md`) |
 | Protected `main` | A branch nobody pushes to directly | Changes go through a pull request, and the check named "CI passed" must be green |
 | Squash merge | Combines a pull request into one commit | How every change was merged |
 | Apache-2.0 | The licence of this project | Free to use, change and share |
