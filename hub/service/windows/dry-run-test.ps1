@@ -34,12 +34,17 @@ function State {
     "service=$([bool]$svc) program=$(Test-Path (Join-Path $env:ProgramFiles $Name)) data=$(Test-Path (Join-Path $env:ProgramData $Name))"
 }
 
+if (Get-Service -Name $Name -ErrorAction SilentlyContinue) {
+    throw "$Name is installed here, so every plan would be an upgrade of it. Run this test where it is not installed (CI does)."
+}
 $before = State
 
 Write-Host '== the plan'
 Run ($jarArgs + '-DryRun')
 Check 'exits 0' { $script:Code -eq 0 }
 Check 'says nothing has been changed' { Has 'Install plan (nothing has been changed yet)' }
+Check 'puts the program in the standard folder' { $script:Out -match ('(?m)-> ' + [regex]::Escape((Join-Path $env:ProgramFiles "$Name\$Name.jar")) + '\r?$') }
+Check 'and the settings, database and logs in theirs' { $script:Out -match ('(?m)^  Data     ' + [regex]::Escape((Join-Path $env:ProgramData $Name)) + ' \(settings, database, logs\)\r?$') }
 Check 'shows the default port' { $script:Out -match 'Port\s+8080 \(default' }
 Check 'shows the URL' { Has 'http://localhost:8080' }
 Check 'lists numbered steps' { Has '    1. ' }
@@ -51,6 +56,18 @@ Write-Host '== a chosen port'
 Run ($jarArgs + '-DryRun', '-Port', '9090')
 Check 'shows the chosen port' { $script:Out -match 'Port\s+9090 \(-Port\)' }
 Check 'plans the health check on it' { Has 'http://127.0.0.1:9090/api/v1/health' }
+
+Write-Host '== folders of your choice'
+$chosen = Join-Path ([System.IO.Path]::GetTempPath()) ('svcmon-dryrun-dirs-' + [guid]::NewGuid().ToString('N'))
+Run ($jarArgs + '-DryRun', '-InstallDir', "$chosen\app", '-DataDir', $chosen)
+Check 'exits 0' { $script:Code -eq 0 }
+Check 'the jar goes to the chosen program folder, marked as given' { Has "-> $chosen\app\$Name.jar (-InstallDir)" }
+Check 'the chosen data folder is marked as given' { Has "Data     $chosen (settings, database, logs) (-DataDir)" }
+Check 'the steps create both' { Has "create $chosen\app (program) and $chosen (settings, data, logs)" }
+Check 'the settings file goes to the chosen data folder' { Has "write $chosen\application.yml" }
+Check 'and nothing was created' { -not (Test-Path -LiteralPath $chosen) }
+Run ($jarArgs + '-DryRun', '-DataDir', ' ')
+Check 'a blank -DataDir is refused' { ($script:Code -eq 1) -and (Has '-DataDir needs a folder') }
 
 Write-Host '== bad input is refused'
 Run ($jarArgs + '-DryRun', '-Port', '0')
