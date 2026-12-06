@@ -40,7 +40,9 @@ function Healthy { try { Invoke-RestMethod "$Url/api/v1/health" -TimeoutSec 3 | 
 function TokenWorks([string]$t) {
     try { Invoke-RestMethod "$Url/api/v1/hub" -Headers @{ Authorization = "Bearer $t" } -TimeoutSec 3 | Out-Null; $true } catch { $false }
 }
-function Capture([scriptblock]$Run) { (& $Run *>&1 | Out-String) }
+# Wide, because Out-String wraps Write-Host lines at the console width (120 on the runner), which would split a
+# long plan line in the middle of the folder a check looks for.
+function Capture([scriptblock]$Run) { (& $Run *>&1 | Out-String -Width 4096) }
 # The folders in the plan and the uninstall come from what Windows recorded, so compare them ignoring case.
 function HasText([string]$In, [string]$Text) { $In.IndexOf($Text, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
 function StandardUntouched { -not ((Test-Path $StandardInstallDir) -or (Test-Path $StandardDataDir)) }
