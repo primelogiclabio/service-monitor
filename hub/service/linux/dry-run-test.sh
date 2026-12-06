@@ -11,13 +11,17 @@ DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 JAR_ARGS=()
 [ $# -lt 1 ] || JAR_ARGS=(--jar "$1")
 
+# Folders of your choice for the plans below; none of them may exist afterwards. Not under /tmp, which the
+# installer refuses.
+CUSTOM=/srv/svcmon-dry-run-$$
+
 fail() { echo "FAIL: $*" >&2; exit 1; }
 check() { local what=$1; shift; "$@" || fail "$what"; echo "ok: $what"; }
-has() { grep -q -- "$1" <<<"$OUT"; }
+has() { grep -qF -- "$1" <<<"$OUT"; }
 # Everything the installer would create or change, as one comparable string.
 state() {
   { id -u $NAME 2>&1 || true
-    ls -ld /opt/$NAME /etc/$NAME /var/lib/$NAME /etc/systemd/system/$NAME.service 2>&1 || true
+    ls -ld /opt/$NAME /etc/$NAME /var/lib/$NAME /etc/systemd/system/$NAME.service "$CUSTOM" 2>&1 || true
     systemctl is-active $NAME 2>&1 || true; }
 }
 run() { OUT=$("$DIR/install.sh" "$@" 2>&1) && CODE=0 || CODE=$?; }
@@ -51,6 +55,46 @@ check "a missing jar and a non-Java exit 1" test "$CODE" -eq 1
 check "names the missing jar" has "jar not found: /nonexistent/hub.jar"
 check "names the java problem" has "is not Java 21 or newer"
 check "lists them under one heading" has "Cannot install yet:"
+
+echo "== the default folders"
+run "${JAR_ARGS[@]}" --dry-run
+check "names the settings file" has "Settings /etc/$NAME/application.yml"
+check "names the data folder" has "Data     /var/lib/$NAME"
+check "the service may write only there" has "which may write only to /var/lib/$NAME)"
+
+echo "== one folder of your choice: settings in it, the program in app, the data in data"
+run "${JAR_ARGS[@]}" --dry-run --config-dir "$CUSTOM/" --install-dir "$CUSTOM/app" --data-dir "$CUSTOM/data"
+check "exits 0" test "$CODE" -eq 0
+check "installs the jar in the chosen program folder" has "-> $CUSTOM/app/$NAME.jar (--install-dir)"
+check "names the chosen settings file, without the trailing slash" has "Settings $CUSTOM/application.yml (--config-dir)"
+check "names the chosen data folder" has "Data     $CUSTOM/data (--data-dir)"
+check "creates the three folders" has "create or reuse $CUSTOM/app (root), $CUSTOM (root:$NAME, 0750) and $CUSTOM/data"
+check "the new settings file points at the data folder" has "the data folder $CUSTOM/data (0640)"
+check "the service may write only to the data folder" has "which may write only to $CUSTOM/data)"
+
+echo "== folders that cannot be used are refused"
+refused() {
+  local why=$1; shift
+  run "${JAR_ARGS[@]}" --dry-run "$@"
+  check "$* exits 1" test "$CODE" -eq 1
+  check "$* says why" has "$why"
+}
+refused "--data-dir must be an absolute path: data" --data-dir data
+refused "--config-dir cannot be under /home, /root, /tmp or /var/tmp" --config-dir /home/$NAME
+refused "--data-dir cannot be under /home, /root, /tmp or /var/tmp" --data-dir /tmp/$NAME
+refused "--data-dir cannot be under /run, /proc, /sys, /dev or /boot" --data-dir /run/$NAME
+refused "--install-dir must be a folder of its own, two levels deep or more" --install-dir /opt
+refused "--install-dir may hold only letters, digits" --install-dir "/opt/svcmon hub"
+refused "--install-dir must be a plain path" --install-dir /opt/a/../$NAME
+refused "--install-dir /usr/share already holds other files" --install-dir /usr/share
+refused "the settings and data folders must be different folders" --config-dir "$CUSTOM" --data-dir "$CUSTOM"
+refused "the settings folder $CUSTOM/data/conf cannot be inside the data folder $CUSTOM/data" \
+  --config-dir "$CUSTOM/data/conf" --data-dir "$CUSTOM/data"
+refused "the program folder $CUSTOM/app cannot be inside the data folder $CUSTOM" \
+  --config-dir "$CUSTOM/conf" --install-dir "$CUSTOM/app" --data-dir "$CUSTOM"
+run --dry-run --data-dir
+check "a folder option without a value exits 1" test "$CODE" -eq 1
+check "and says so" has "--data-dir needs a value"
 
 LISTENER=""
 trap '[ -z "$LISTENER" ] || kill "$LISTENER" 2>/dev/null || true' EXIT

@@ -17,7 +17,7 @@ Hub first, then an agent on each server you want to watch. The hub needs Java 21
 ```bash
 # Linux: unpack, then
 sudo ./install.sh --dry-run
-sudo ./install.sh         # --java, --port
+sudo ./install.sh         # --java, --port, --install-dir, --config-dir and --data-dir change the defaults
 ```
 
 The installer registers a service that starts at boot, waits until the hub answers, and prints an **admin token once**, for the command line: keep it. Open <http://localhost:8080> (the port you chose) from the same network and sign in as `admin` with the password `admin`; the hub then asks you to choose a new password before anything else. That first password works only from the internal network. Settings are in `application.yml`; restart the service after changing it. Just trying it? `java -jar svcmon-hub-@VERSION@.jar` runs the hub without a service, and `... init` writes an `application.yml` with every setting commented out.
@@ -40,7 +40,7 @@ svcmon agent check add disk / --warn 80 --crit 90
 
 An upgrade keeps the hub's database, settings and tokens, and each agent's `agent.json`, `checks.json` and `assigned.json`; nothing is enrolled again. Do the hub first, then the agents. Copy the hub's data folder first if you want a way back.
 
-**The hub.** Unpack the new package and run the installer again with the same options as the first time (`-InstallDir`, `-DataDir`, `--port` when you set them). The dry run says "upgrade" and lists what is kept; the real run stops the service, replaces the jar and starts it again, and the database is migrated at start. The dashboard is inside the jar, so it is upgraded too; if your `application.yml` still has a `ui-dir:` line the hub serves that older folder instead, so remove the line. Check with `svcmon hub` or `GET /api/v1/hub`.
+**The hub.** Unpack the new package and run the installer again with the same options as the first time (`-InstallDir`, `-DataDir`, `--port` when you set them; the Linux installer reads its folders back from the installed service, so `--install-dir`, `--config-dir` and `--data-dir` can be left out). The dry run says "upgrade" and lists what is kept; the real run stops the service, replaces the jar and starts it again, and the database is migrated at start. The dashboard is inside the jar, so it is upgraded too; if your `application.yml` still has a `ui-dir:` line the hub serves that older folder instead, so remove the line. Check with `svcmon hub` or `GET /api/v1/hub`.
 
 **From 0.1 (people signed in with a token or the local admin account).** People now sign in as users. The local admin account becomes the user `admin` with the same password, and its old sign-ins end. Old settings stop the hub with a message naming what replaced them, also when they come from environment variables: `svcmon.local-admin.*`, `svcmon.jwt.*` (a sign-in provider's tokens are no longer accepted) and `svcmon.ui.proxy.*` (the dashboard always signs in with hub accounts). Remove them. A sign-in gateway in front of the hub becomes a gate only: see "Behind a sign-in gateway" in the reference. The hub now keeps an audit of sign-ins (30 days) and changes (365 days), which administrators read in Settings > Activity.
 
