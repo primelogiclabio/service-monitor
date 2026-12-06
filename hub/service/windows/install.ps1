@@ -8,7 +8,9 @@ Layout: program in $InstallDir (svcmon-hub.exe is the WinSW wrapper, with svcmon
 settings, database and logs in $DataDir. The service runs as the virtual account NT SERVICE\svcmon-hub and
 starts at boot. An existing application.yml and database are never touched, except for its port line when you
 pass -Port. Nothing is written to the registry except the service entry that Windows itself creates for every
-service. Installing needs an elevated PowerShell; -DryRun does not.
+service. Installing needs an elevated PowerShell; -DryRun does not, except that a dry run of an upgrade needs
+one, or -DataDir, to find the data folder. An upgrade finds both folders from the installed service, so
+-InstallDir and -DataDir can be left out then.
 
 .PARAMETER JarPath
 The hub jar. Default: the svcmon-hub-*.jar beside this script (the release package), else hub\target\svcmon-hub-*.jar
@@ -20,6 +22,16 @@ java.exe of a Java 21 or newer. Default: JAVA_HOME, then PATH.
 .PARAMETER Port
 HTTP port (default 8080 for a new install). On an existing install it changes server.port in application.yml;
 without -Port the port already in that file is kept.
+
+.PARAMETER InstallDir
+The program folder: svcmon-hub.exe (the WinSW wrapper), svcmon-hub.xml and the jar. Default for a new install:
+svcmon-hub under Program Files. An upgrade reads it from the installed service. This installer does not move an
+install, so a folder that differs from the installed one is refused.
+
+.PARAMETER DataDir
+The folder for the settings (application.yml), the database (data) and the logs (logs). Default for a new install:
+svcmon-hub under ProgramData. An upgrade reads it from the installed service's svcmon-hub.xml, which only an
+elevated PowerShell can read; a folder that differs from the installed one is refused.
 
 .PARAMETER WinSWPath
 A copy of the pinned WinSW release to use. It must match the pinned SHA-256. Without it the installer uses
@@ -35,8 +47,8 @@ param(
     [string]$JarPath,
     [string]$JavaPath,
     [ValidateRange(1, 65535)][int]$Port = 8080,
-    [string]$InstallDir = (Join-Path $env:ProgramFiles 'svcmon-hub'),
-    [string]$DataDir = (Join-Path $env:ProgramData 'svcmon-hub'),
+    [string]$InstallDir,
+    [string]$DataDir,
     [string]$WinSWPath,
     [switch]$DryRun
 )
@@ -163,15 +175,97 @@ function YamlQuote([string]$s) { "'" + $s.Replace("'", "''") + "'" }
 
 # ---- 1. Look at the machine and the inputs. Nothing here changes anything. ----
 
-$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
-$DataDir = [System.IO.Path]::GetFullPath($DataDir)
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$portGiven = $PSBoundParameters.ContainsKey('Port')
+$problems = @()
+$existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+
+# The two folders: the option, else the installed service's, else the default. Once the service is installed
+# there is no default to fall back on: the install locks the folders it uses, so it must not guess one.
+function Get-FullDir([string]$Dir) {
+    $full = [System.IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($Dir.Trim()))
+    if ($full.Length -gt 3) { $full = $full.TrimEnd('\') }   # but C:\ stays C:\
+    return $full
+}
+function Test-SameDir([string]$A, [string]$B) { [string]::Equals($A, $B, [StringComparison]::OrdinalIgnoreCase) }
+# Sets the variable named $Var to the folder (option -$Param, else $Found from the installed service, else
+# $Default) and ${Var}Source to where it came from, for the plan. A missing installed folder is a problem.
+function Select-Dir([string]$Var, [string]$Param, [string]$Found, [string]$Default, [string]$What, [string]$NotFound) {
+    if ($script:BoundDirs.ContainsKey($Param)) {
+        $dir = Get-FullDir $script:BoundDirs[$Param]
+        $source = "-$Param"
+        if ($Found -and -not (Test-SameDir $dir $Found)) {
+            $script:problems += "the hub is installed with its $What folder in $Found, not $dir. This installer does not move an install: run uninstall.ps1 (it keeps the settings and data), move the folders yourself, then install with the new ones"
+        } elseif ($Found) {
+            $dir = $Found
+        }
+    } elseif ($Found) {
+        $dir = $Found
+        $source = 'from the installed service'
+    } else {
+        if ($existing) { $script:problems += $NotFound }
+        $dir = $Default
+        $source = 'default'
+    }
+    Set-Variable -Scope Script -Name $Var -Value $dir
+    Set-Variable -Scope Script -Name "${Var}Source" -Value $source
+}
+$script:BoundDirs = @{}
+foreach ($p in 'InstallDir', 'DataDir') {
+    if ($PSBoundParameters.ContainsKey($p)) {
+        if (-not $PSBoundParameters[$p].Trim()) { $problems += "-$p needs a folder" } else { $script:BoundDirs[$p] = $PSBoundParameters[$p] }
+    }
+}
+
+# The program folder is the one of the wrapper the service runs. WinSW registers its full path, quoted:
+# "C:\Program Files\svcmon-hub\svcmon-hub.exe".
+$foundInstall = $null
+$servicePath = ''
+if ($existing) {
+    $svc = Get-CimInstance -ClassName Win32_Service -Filter "Name='$ServiceName'" -ErrorAction SilentlyContinue
+    if ($svc -and $svc.PathName) {
+        $servicePath = $svc.PathName.Trim()
+        $exe = if ($servicePath -match '^"([^"]+)"') { $Matches[1] } else { $servicePath }
+        if ([System.IO.Path]::IsPathRooted($exe) -and (Split-Path -Leaf $exe) -eq "$ServiceName.exe") {
+            $foundInstall = Get-FullDir (Split-Path -Parent $exe)
+        }
+    }
+}
+Select-Dir InstallDir InstallDir $foundInstall (Join-Path $env:ProgramFiles $ServiceName) program `
+    "cannot find the program folder of the installed $ServiceName service (it runs $servicePath): name it with -InstallDir"
+
+# The data folder is the service's working directory, in the svcmon-hub.xml beside the wrapper. The program folder
+# is locked to SYSTEM, Administrators and the service, so only an elevated PowerShell can read it.
+$foundData = $null
+$xmlNotFound = $null
+$xmlUnreadable = $null
+if ($existing -and -not $foundInstall -and -not $script:BoundDirs.ContainsKey('InstallDir')) {
+    $xmlNotFound = "cannot find the data folder of the installed $ServiceName service without its program folder: name it with -DataDir"
+} elseif ($existing) {
+    $xmlFile = Join-Path $(if ($foundInstall) { $foundInstall } else { $InstallDir }) "$ServiceName.xml"
+    try {
+        $wd = ([xml][System.IO.File]::ReadAllText($xmlFile)).service.workingdirectory
+        if ($wd -is [string] -and $wd.Trim() -and [System.IO.Path]::IsPathRooted([Environment]::ExpandEnvironmentVariables($wd.Trim()))) {
+            $foundData = Get-FullDir $wd
+        } else {
+            $xmlNotFound = "cannot find the data folder in $xmlFile (its workingdirectory): name it with -DataDir"
+        }
+    } catch {
+        $e = $_.Exception
+        if ($e.InnerException) { $e = $e.InnerException }   # .NET errors come wrapped in a MethodInvocationException
+        if ($e -is [System.UnauthorizedAccessException] -and -not $isAdmin) { $xmlUnreadable = $xmlFile }
+        $xmlNotFound = if ($xmlUnreadable) {
+            "the data folder is named in $xmlFile, which only an elevated PowerShell can read: run this elevated, or name it with -DataDir"
+        } else {
+            "cannot read the data folder from $xmlFile ($($e.Message)): name it with -DataDir"
+        }
+    }
+}
+Select-Dir DataDir DataDir $foundData (Join-Path $env:ProgramData $ServiceName) data $xmlNotFound
+
 $wrapper = Join-Path $InstallDir "$ServiceName.exe"
 $conf = Join-Path $DataDir 'application.yml'
 $db = Join-Path $DataDir 'data\svcmon.db'
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-$portGiven = $PSBoundParameters.ContainsKey('Port')
-
-$existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 $confExists = Test-Path -LiteralPath $conf
 $dbExists = Test-Path -LiteralPath $db
 $confPort = $null
@@ -219,7 +313,6 @@ function Get-PortOwner([int]$p) {
     }
 }
 
-$problems = @()
 if (-not $isAdmin -and -not $DryRun) { $problems += 'run this from an elevated PowerShell (Run as administrator); -DryRun works without' }
 $jar = $null
 $java = $null
@@ -242,6 +335,8 @@ if ($problems.Count -gt 0) {
 
 # ---- 2. The plan ----
 
+function SourceNote([string]$Source) { if ($Source -ne 'default') { " ($Source)" } }
+
 function Show-Plan {
     if ($existing) { $mode = 'upgrade: the service is installed; its settings and data are kept' }
     elseif ($confExists -or $dbExists) { $mode = 'reinstall over settings and data left by an earlier install' }
@@ -255,7 +350,8 @@ function Show-Plan {
     function Step([string]$text) { $script:n++; Write-Host ("    {0}. {1}" -f $script:n, $text) }
     Write-Host 'Install plan (nothing has been changed yet)'
     Write-Host ("  {0,-8} {1}" -f 'Mode', $mode)
-    Write-Host ("  {0,-8} {1}" -f 'Jar', "$jar -> $(Join-Path $InstallDir "$ServiceName.jar")")
+    Write-Host ("  {0,-8} {1}" -f 'Jar', "$jar -> $(Join-Path $InstallDir "$ServiceName.jar")$(SourceNote $script:InstallDirSource)")
+    Write-Host ("  {0,-8} {1}" -f 'Data', "$DataDir (settings, database, logs)$(SourceNote $script:DataDirSource)")
     Write-Host ("  {0,-8} {1}" -f 'Java', "$java (version $script:JavaMajor)")
     Write-Host ("  {0,-8} {1}" -f 'Port', "$effective ($note) - $status")
     Write-Host ("  {0,-8} {1}" -f 'URL', "http://localhost:$effective")
@@ -279,6 +375,7 @@ function Show-Plan {
     Write-Host "  Registry: only the service entry HKLM\SYSTEM\CurrentControlSet\Services\$ServiceName that Windows creates for every service."
     Write-Host "  Not touched: the firewall (open port $effective yourself if agents connect from other machines), other services."
     if (-not $isAdmin) { Write-Host '  A real install needs an elevated PowerShell (Run as administrator).' }
+    if ($xmlUnreadable) { Write-Host "  Not checked: that -DataDir is the installed service's data folder, which is named in $xmlUnreadable; only an elevated PowerShell can read it, and the real install refuses another folder." }
     if ($script:Busy) { Write-Host "  Blocked: port $effective is in use by $($script:Busy), so the install would stop. Choose another with -Port." }
 }
 

@@ -8,7 +8,8 @@ Removes the Service Monitor hub Windows service.
 Stops and unregisters the service and deletes the program files. The settings, database and logs stay so a
 later install picks up where this one left off; -Purge deletes them too, which cannot be undone.
 The install folder and data folder are read from the installed service; the parameters are only for an
-install that is already half removed.
+install that is already half removed, or for -Purge after a plain uninstall of a hub in folders of your choice
+(the plain uninstall prints that command).
 #>
 [CmdletBinding()]
 param(
@@ -57,13 +58,27 @@ if ((Test-Path -LiteralPath $InstallDir) -and -not (Get-ChildItem -LiteralPath $
 Write-Host "Removed the program files from $InstallDir"
 
 if ($Purge) {
-    foreach ($p in 'application.yml', 'data', 'logs') {
+    $kept = @('application.yml', 'data', 'logs' | Where-Object { Test-Path -LiteralPath (Join-Path $DataDir $_) })
+    foreach ($p in $kept) {
         Remove-Item -LiteralPath (Join-Path $DataDir $p) -Recurse -Force -ErrorAction SilentlyContinue
     }
     if ((Test-Path -LiteralPath $DataDir) -and -not (Get-ChildItem -LiteralPath $DataDir -Force)) {
         Remove-Item -LiteralPath $DataDir -Force
     }
-    Write-Host "Deleted the settings, database and logs in $DataDir"
+    if ($kept.Count -gt 0) {
+        Write-Host "Deleted the settings, database and logs in $DataDir"
+    } else {
+        Write-Host "Found no settings, database or logs in $DataDir; if the hub kept them in another folder, name it with -DataDir"
+    }
 } else {
     Write-Host "Kept the settings, database and logs in $DataDir; add -Purge to delete them"
+    # Once the service is gone nothing on the machine says where folders of your choice are.
+    function Test-DefaultDir([string]$Dir, [string]$Default) { [string]::Equals($Dir.TrimEnd('\'), $Default, [StringComparison]::OrdinalIgnoreCase) }
+    if (-not (Test-DefaultDir $InstallDir (Join-Path $env:ProgramFiles $ServiceName)) -or -not (Test-DefaultDir $DataDir (Join-Path $env:ProgramData $ServiceName))) {
+        $folders = "-InstallDir '$($InstallDir.Replace("'", "''"))' -DataDir '$($DataDir.Replace("'", "''"))'"
+        Write-Host 'These are not the standard folders, and with the service gone nothing records them. Name them again to'
+        Write-Host 'install over the kept data, or to delete it later:'
+        Write-Host "  .\install.ps1 $folders"
+        Write-Host "  .\uninstall.ps1 -Purge $folders"
+    }
 }
