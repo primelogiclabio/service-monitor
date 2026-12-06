@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Installs the hub as a service on this machine, checks it, upgrades it, then removes it. CI runs it on a
-# disposable runner; do not run it on a machine that already has a svcmon-hub service or data.
+# Installs the hub as a service on this machine, checks it, upgrades it, then removes it; then does it again in
+# one folder of your choice. CI runs it on a disposable runner; do not run it on a machine that already has a
+# svcmon-hub service or data.
 #
 #   sudo ./smoke-test.sh [path-to-jar]
 set -euo pipefail
@@ -20,6 +21,9 @@ gone() { ! "$@" >/dev/null 2>&1; }
 
 [ "$(id -u)" -eq 0 ] || fail "run as root"
 ! systemctl cat $NAME >/dev/null 2>&1 || fail "$NAME is already installed here; refusing to touch it"
+# The second pass installs in one folder of your choice, a level below a folder the installer makes.
+CUSTOM=/srv/svcmon-smoke-test/hub
+[ ! -e "${CUSTOM%/*}" ] || fail "${CUSTOM%/*} exists already; refusing to touch it"
 
 echo "== fresh install, through the dry-run prompt when a terminal can be faked"
 if command -v script >/dev/null; then
@@ -90,5 +94,62 @@ check "reinstall keeps the old token valid" token_works "$TOKEN"
 check "settings are deleted" test ! -e /etc/$NAME
 check "database is deleted" test ! -e /var/lib/$NAME
 check "service user is deleted" gone id -u $NAME
+
+echo "== one folder of your choice: install, upgrade without the options, uninstall, purge"
+PORT=18082
+URL=http://127.0.0.1:$PORT
+FOLDERS=(--config-dir "$CUSTOM" --install-dir "$CUSTOM/app" --data-dir "$CUSTOM/data")
+standard_untouched() { test ! -e /opt/$NAME && test ! -e /etc/$NAME && test ! -e /var/lib/$NAME; }
+out=$("$DIR/install.sh" "${JAR_ARGS[@]}" --port $PORT "${FOLDERS[@]}")
+echo "$out"
+TOKEN=$(echo "$out" | grep -o 'svm_a_[0-9a-f]\{64\}' | head -n 1)
+check "install printed an admin token" test -n "$TOKEN"
+check "health answers" healthy
+check "the printed token is accepted" token_works "$TOKEN"
+check "the jar is in the chosen program folder" test -f "$CUSTOM/app/$NAME.jar"
+check "the settings file is in the chosen folder, not world readable" test "$(stat -c %a "$CUSTOM/application.yml")" = 640
+check "the database is in the chosen data folder" test -f "$CUSTOM/data/svcmon.db"
+check "the data folder belongs to the service user" test "$(stat -c %U "$CUSTOM/data")" = $NAME
+check "the service may write only to the chosen data folder" grep -qx "ReadWritePaths=$CUSTOM/data" /etc/systemd/system/$NAME.service
+check "nothing went to the standard folders" standard_untouched
+
+plan=$("$DIR/install.sh" "${JAR_ARGS[@]}" --dry-run)
+check "a dry run without the options plans an upgrade" grep -q "Mode     upgrade" <<<"$plan"
+check "in the folders of the installed service" grep -qF "Data     $CUSTOM/data (from the installed service)" <<<"$plan"
+out=$("$DIR/install.sh" "${JAR_ARGS[@]}" --data-dir /srv/svcmon-elsewhere 2>&1) && code=0 || code=$?
+check "another data folder is refused" test "$code" -eq 1
+check "because the installer does not move an install" grep -q "does not move an install" <<<"$out"
+check "and the service is still healthy" healthy
+
+out=$("$DIR/install.sh" "${JAR_ARGS[@]}")
+echo "$out"
+check "an upgrade without the options keeps the token valid" token_works "$TOKEN"
+check "and the database where it was" test -f "$CUSTOM/data/svcmon.db"
+check "and still puts nothing in the standard folders" standard_untouched
+
+"$DIR/uninstall.sh"
+check "service is gone" gone systemctl cat $NAME
+check "the program folder is gone" test ! -e "$CUSTOM/app"
+check "settings are kept" test -f "$CUSTOM/application.yml"
+check "database is kept" test -f "$CUSTOM/data/svcmon.db"
+out=$("$DIR/install.sh" "${JAR_ARGS[@]}" --dry-run 2>&1) && code=0 || code=$?
+check "an install without the options is refused" test "$code" -eq 1
+check "because the kept database is elsewhere" grep -qF "an earlier install keeps its database in $CUSTOM/data" <<<"$out"
+
+out=$("$DIR/install.sh" "${JAR_ARGS[@]}" "${FOLDERS[@]}")
+echo "$out"
+check "a reinstall with the options over the kept data keeps the token valid" token_works "$TOKEN"
+"$DIR/uninstall.sh"
+out=$("$DIR/uninstall.sh" --purge 2>&1) && code=0 || code=$?
+check "once the service is gone, a purge without the folders is refused" test "$code" -eq 1
+check "and asks for them" grep -q "Name all three" <<<"$out"
+check "and deletes nothing" test -f "$CUSTOM/data/svcmon.db"
+"$DIR/uninstall.sh" --purge "${FOLDERS[@]}"
+check "a purge with the options deletes the data" test ! -e "$CUSTOM/data"
+check "and the settings" test ! -e "$CUSTOM/application.yml"
+check "and the folder, now empty" test ! -e "$CUSTOM"
+check "but not the folder above it" test -d "${CUSTOM%/*}"
+check "service user is deleted" gone id -u $NAME
+rmdir "${CUSTOM%/*}"
 
 echo "All checks passed."

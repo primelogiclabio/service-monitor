@@ -12,11 +12,13 @@ Scripts that install the hub so it starts at boot, restarts if it crashes, and c
 | Database | `/var/lib/svcmon-hub` | `%ProgramData%\svcmon-hub\data` |
 | Log | `journalctl -u svcmon-hub` | `%ProgramData%\svcmon-hub\logs` (rolled by WinSW) |
 | Runs as | system user `svcmon-hub`, no login shell | virtual account `NT SERVICE\svcmon-hub`, no password |
-| Options | `--jar PATH`, `--java PATH`, `--port N`, `--dry-run` | `-JarPath`, `-JavaPath`, `-Port`, `-InstallDir`, `-DataDir`, `-WinSWPath`, `-DryRun` |
+| Options | `--jar PATH`, `--java PATH`, `--port N`, `--install-dir DIR`, `--config-dir DIR`, `--data-dir DIR`, `--dry-run` | `-JarPath`, `-JavaPath`, `-Port`, `-InstallDir`, `-DataDir`, `-WinSWPath`, `-DryRun` |
+
+The folders above are the defaults; [Folders of your choice](#folders-of-your-choice) puts the hub elsewhere.
 
 ## See the plan first (dry run)
 
-`--dry-run` / `-DryRun` prints what the install would do and changes nothing: the mode (new install, upgrade, or reinstall over kept data), the jar and Java it found, the port and URL, every step in order (user, folders, files, the service, the admin token), and what it does not touch. It also works without root or an elevated prompt, so you can read the plan on any machine; a missing jar, a Java older than 21 or a bad port are listed together as problems instead.
+`--dry-run` / `-DryRun` prints what the install would do and changes nothing: the mode (new install, upgrade, or reinstall over kept data), the jar and Java it found, the port and URL, every step in order (user, folders, files, the service, the admin token), and what it does not touch. It also works without root or an elevated prompt, so you can read the plan on any machine; a missing jar, a Java older than 21, a bad port or a folder that cannot be used are listed together as problems instead.
 
 It also checks that the port is free. The plan marks the Port line `free` or `IN USE by <program> (pid N)` and, if it is taken, ends with a `Blocked:` line and exits 1. A real install refuses to start on a taken port and lists it with any other problem, instead of timing out after 60 seconds. The hub's own running service does not count on its own port, so an upgrade is not blocked by itself. At the prompt, `y` is refused while the port is taken, and typing another port number checks that one.
 
@@ -39,7 +41,23 @@ powershell -ExecutionPolicy Bypass -File hub\service\windows\install.ps1 -DryRun
 
 The port is `8080` unless you choose another: pass `--port N` / `-Port N` on the first install, or run the install again with a different value to change it later (it edits only the `server.port` line of an existing `application.yml` and restarts the service). Without the option the port already in the file is kept. The scripts do not open any firewall port; allow the hub's port from your load balancer and the internal network yourself.
 
-Settings changes: edit `application.yml` (every key of the configuration table in the main README works there) and restart the service (`systemctl restart svcmon-hub` / `Restart-Service svcmon-hub`). Once it is up the hub logs a start-up summary (address, database, alert channels, and the checks and servers it watches) to the journal or `logs` folder. If you move the data folder on Linux, also change `ReadWritePaths` in the installed unit.
+Settings changes: edit `application.yml` (every key of the configuration table in the main README works there) and restart the service (`systemctl restart svcmon-hub` / `Restart-Service svcmon-hub`). Once it is up the hub logs a start-up summary (address, database, alert channels, and the checks and servers it watches) to the journal or `logs` folder. To move a folder later, see below.
+
+## Folders of your choice
+
+Name the folders on the first install. Linux has an option for each of its three: `--install-dir` (the program), `--config-dir` (`application.yml`) and `--data-dir` (the database and keys, the only folder the service may write to). To keep everything in one folder, for example `/opt/service/hub`:
+
+```bash
+sudo hub/service/linux/install.sh --dry-run --config-dir /opt/service/hub --install-dir /opt/service/hub/app --data-dir /opt/service/hub/data
+```
+
+Each folder must be one for the hub alone (new, empty, or one an earlier install made), an absolute path at least two levels deep, and outside `/home`, `/root`, `/tmp` and `/var/tmp`, which the unit's sandbox keeps the service out of. Only root may be able to change the folders above it. The program and settings folders cannot be inside the data folder. The dry run lists every folder that breaks a rule as a problem.
+
+On an upgrade, leave the folder options out: the installer reads the folders back from the installed unit, and the plan marks them `from the installed service`. It does not move an install, so a folder option that differs from the installed one is refused. To move the hub: run `uninstall.sh` (it keeps the settings and data), move the folders, change `data-dir` in `application.yml` if the data folder moved, then install with the new folders. The installer also refuses a kept `application.yml` whose `data-dir` is not the data folder, because the service could not write there.
+
+`uninstall.sh` finds the folders in the unit too. Once the service is gone, only the home folder of the `svcmon-hub` user still points at the data folder, so a later `uninstall.sh --purge` needs the same three options and refuses to run without them; the plain uninstall prints that command. For the same reason, while that user's home holds a database, an install without the folder options is refused. It removes only what the installer put there: the jar, and with `--purge` the settings file and the data folder (only if it belongs to the `svcmon-hub` user). A folder that is left empty is removed; one that still holds other files is kept, and the uninstall names it.
+
+On Windows `-InstallDir` takes the program, and `-DataDir` takes the settings, the database (`data`) and the logs (`logs`). The same one-folder layout is `-InstallDir F:\service\hub\app -DataDir F:\service\hub`. Give every later install the same two options: without them the installer moves the service back to the standard folders, with a new settings file and an empty database, and leaves the old folders as they are.
 
 ## Windows and the registry
 
@@ -62,6 +80,6 @@ WinSW is not stored in the git repository. The workflow downloads it, checks the
 
 ## Tests
 
-CI (the "installer dry run" job on Ubuntu and Windows runners, part of **CI passed**) runs `linux/dry-run-test.sh` and `windows/dry-run-test.ps1`: the plan is printed, bad input is refused with every problem named, the prompt can be cancelled and re-planned with another port, and nothing on the machine changes. On Windows it also checks where WinSW comes from (`-WinSWPath`, then the copy beside the script, then the download; a copy with the wrong checksum is refused, never replaced by a download) and builds a package from a dummy WinSW to check what it contains and that its installer plans from the unpacked folder. CI never installs the service.
+CI (the "installer dry run" job on Ubuntu and Windows runners, part of **CI passed**) runs `linux/dry-run-test.sh` and `windows/dry-run-test.ps1`: the plan is printed, bad input is refused with every problem named, the prompt can be cancelled and re-planned with another port, and nothing on the machine changes. On Windows it also checks where WinSW comes from (`-WinSWPath`, then the copy beside the script, then the download; a copy with the wrong checksum is refused, never replaced by a download) and builds a package from a dummy WinSW to check what it contains and that its installer plans from the unpacked folder. On Linux it also plans an install in one folder of your choice and checks that each folder rule refuses what it should. CI never installs the service.
 
-`linux/smoke-test.sh` and `windows/smoke-test.ps1` do the real thing on a throwaway machine: install (on Linux through the dry-run prompt), check (health, the token, ownership, permissions, no token left behind), upgrade, change the port, restart, remove with and without the data, and check that nothing is left. On Windows the reinstall at the end comes from a freshly built package, so that route is exercised for real too. They run only when someone starts the "Installer smoke test" workflow by hand from the Actions tab, for example after changing the installers. Do not run them on a machine that has a real `svcmon-hub` service; they refuse to start if one exists, but they will install and delete one.
+`linux/smoke-test.sh` and `windows/smoke-test.ps1` do the real thing on a throwaway machine: install (on Linux through the dry-run prompt), check (health, the token, ownership, permissions, no token left behind), upgrade, change the port, restart, remove with and without the data, and check that nothing is left. On Windows the reinstall at the end comes from a freshly built package, so that route is exercised for real too. On Linux a second pass does it in one folder of your choice: install, an upgrade that finds the folders on its own, a move that is refused, and a purge that needs the folders named once the service is gone. They run only when someone starts the "Installer smoke test" workflow by hand from the Actions tab, for example after changing the installers. Do not run them on a machine that has a real `svcmon-hub` service; they refuse to start if one exists, but they will install and delete one.

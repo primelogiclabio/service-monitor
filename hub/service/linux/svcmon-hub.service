@@ -1,6 +1,7 @@
-# Template: install.sh replaces @JAVA@ with the absolute path of the java it found, then installs this as
-# /etc/systemd/system/svcmon-hub.service. Edit the installed copy only for local changes; a re-run of
-# install.sh overwrites it.
+# Template: install.sh replaces @JAVA@ with the absolute path of the java it found, rewrites the
+# WorkingDirectory, ExecStart and ReadWritePaths lines for the folders it was given (as they are here by
+# default), then installs this as /etc/systemd/system/svcmon-hub.service. Edit the installed copy only for
+# local changes; a re-run of install.sh reads the three folders back from it, then overwrites it.
 [Unit]
 Description=Service Monitor hub
 Documentation=https://github.com/primelogiclabio/service-monitor
